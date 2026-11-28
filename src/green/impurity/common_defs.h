@@ -23,7 +23,7 @@ namespace green::impurity {
    *   NORM_LINF     — max absolute residual (scalar cost, numerical Jacobian)
    *   NORM_L2_TRAPZ — weighted least-squares with trapezoidal quadrature and analytical Jacobian
    */
-  enum bath_fitting_method { NORM_L1, NORM_LINF, NORM_L2_TRAPZ, ESPRIT };
+  enum bath_fitting_method { NORM_L1, NORM_LINF, NORM_L2_TRAPZ, ESPRIT, ESPRIT_REFINED };
 
   inline impurity_solver_type parse_impurity_solver_type(const std::string& s) {
     if (s == "ED") return impurity_solver_type::ED;
@@ -79,7 +79,8 @@ namespace green::impurity {
                                  "NORM_L2_TRAPZ (per-frequency least-squares with analytical Jacobian and trapezoidal weighting), "
                                  "NORM_L1 (sum of absolute residuals), "
                                  "NORM_LINF (max absolute residual), "
-                                 "ESPRIT (real-frequency pole extraction with nonnegative residues)",
+                                 "ESPRIT (real-frequency pole extraction with nonnegative residues), "
+                                 "ESPRIT_REFINED (ESPRIT followed by weighted nonlinear refinement)",
                                  NORM_L2_TRAPZ);
     p.define<double>("bath_fitting_freq_cutoff",
                      "Frequency cutoff for bath fitting. Frequencies with |omega_imag| > cutoff are excluded. "

@@ -143,7 +143,7 @@ TEST_CASE("Impurity Solver") {
     // ED_FAKE_EXECUTABLE is a tiny helper (test/ed_test.cpp) that writes
     // zero-valued results/Sigma_{inf_ij,ij} so the solver's post-run read
     // succeeds and the full solver code path is exercised.
-    const auto method = GENERATE("NORM_L2_TRAPZ", "ESPRIT");
+    const auto method = GENERATE("NORM_L2_TRAPZ", "ESPRIT", "ESPRIT_REFINED");
     CAPTURE(method);
     impurity_solver_test("ED", "", ED_FAKE_EXECUTABLE, "", method);
     // Verify that ed.{imp}.input.h5 was written with correct structure.
@@ -346,7 +346,7 @@ TEST_CASE("Impurity Solver") {
       }
     }
 
-    const auto method = GENERATE("NORM_L2_TRAPZ", "ESPRIT");
+    const auto method = GENERATE("NORM_L2_TRAPZ", "ESPRIT", "ESPRIT_REFINED");
     CAPTURE(method);
     impurity_solver_test("GW", dc_prefix, TRUE_EXECUTABLE, "", method);
 

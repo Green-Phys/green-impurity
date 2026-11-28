@@ -19,3 +19,8 @@ unused couplings to zero. It reads the existing file format and ignores the
 initial bath parameter values. The optional `--bath_fitting_freq_cutoff`
 limits the fitted Matsubara window as for the other methods. ESPRIT reports
 active pole counts and weighted RMS and maximum errors on that window.
+
+Use `--bath_fitting_method ESPRIT_REFINED` to pass the ESPRIT result to the
+same nonlinear optimizer used by `NORM_L2_TRAPZ`. The fitter retains the
+ESPRIT result for any channel where refinement fails to converge or fails
+to lower the weighted objective on the selected Matsubara window.
