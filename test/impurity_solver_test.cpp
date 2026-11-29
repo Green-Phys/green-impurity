@@ -85,8 +85,13 @@ void impurity_solver_test(std::string impurity_solver_type, std::string dc_data_
     p.define<std::string>("itermax", "", "1");
   }
 
+  std::string map_overrides;
+  if (bath_fitting_method == "ESPRIT_REFINED") {
+    map_overrides = esprit_map == "JOUKOWSKY" ? " --bath_fitting_esprit_omega_0 0.75"
+        : " --bath_fitting_esprit_omega_p 1.25 --bath_fitting_esprit_eta 0.15";
+  }
   p.parse("test --BETA 100 --grid_file " + grid_file + " --input_file " + weak_input_file +
-          " --bath_fitting_method " + bath_fitting_method + " --bath_fitting_esprit_map " + esprit_map);
+          " --bath_fitting_method " + bath_fitting_method + " --bath_fitting_esprit_map " + esprit_map + map_overrides);
 
   green::grids::transformer_t ft(p);
   green::impurity::bz_utils_t bz_utils(p);

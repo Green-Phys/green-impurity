@@ -215,13 +215,15 @@ namespace green::impurity {
    * @param freq_cutoff frequency cutoff; frequencies with |ω_imag| > cutoff are excluded. Negative disables cutoff. Both ESPRIT methods use all samples.
    * @param method NORM_L2_TRAPZ (default), NORM_L1, NORM_LINF, ESPRIT, or ESPRIT_REFINED
    * @param mapping conformal map used by either ESPRIT method
+   * @param map_parameters optional positive map parameters (-1 selects automatic values)
    * @return Discretized approximation of the Hybridization function and corresponding bath parameters
    */
   std::pair<ztensor<4>, dtensor<2>> minimize(const ztensor<1>& freqs, const ztensor<4>& hyb_fun,
                                              const dtensor<2>& initial_guess, const itensor<1>& bath_structure,
                                              double freq_cutoff = -1.0,
                                              bath_fitting_method method = NORM_L2_TRAPZ,
-                                             esprit_map mapping = esprit_map::JOUKOWSKY);
+                                             esprit_map mapping = esprit_map::JOUKOWSKY,
+                                             const esprit_map_parameters& map_parameters = {});
 
 }  // namespace green::impurity
 

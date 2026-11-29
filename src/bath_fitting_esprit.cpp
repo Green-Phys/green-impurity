@@ -20,6 +20,8 @@ namespace green::impurity {
     struct Spectrum {
       VectorXd energy;
       VectorXd residue;
+      double map_scale = 0;
+      double map_shift = 0;
     };
 
     VectorXd stacked(const VectorXcd& values) {
@@ -134,6 +136,8 @@ namespace green::impurity {
         return {q, denominator * denominator / (2 * omega_min * (1 + q * q))};
       }
 
+      std::pair<double, double> parameters() const { return {omega_min, 0}; }
+
       double energy(std::complex<double> root) const {
         const double q = root.real();
         if (std::abs(root.imag()) > 1e-12 || std::abs(q) >= 1) return std::numeric_limits<double>::quiet_NaN();
@@ -153,6 +157,8 @@ namespace green::impurity {
         const Scalar q = (pole + a) / (pole - a);
         return {q, (q - 1.0) * (q - 1.0) / (-2.0 * a)};
       }
+
+      std::pair<double, double> parameters() const { return {scale, shift}; }
 
       double energy(Scalar q) const {
         if (std::abs(q) >= 1) return std::numeric_limits<double>::quiet_NaN();
@@ -204,26 +210,30 @@ namespace green::impurity {
         const VectorXd residue = nonnegative_fit(kernel, target);
         const double error = (kernel * residue - target).norm();
         if (error < best_error) {
-          best = {energy, residue};
+          const auto [scale, shift] = map.parameters();
+          best = {energy, residue, scale, shift};
           best_error = error;
         }
       }
     }
 
-    Spectrum fit_channel(const VectorXcd& z, const VectorXcd& y, const VectorXd& weight, Index budget, esprit_map mapping) {
+    Spectrum fit_channel(const VectorXcd& z, const VectorXcd& y, const VectorXd& weight, Index budget, esprit_map mapping,
+                         const esprit_map_parameters& parameters) {
       const VectorXd target = stacked(weight.array() * y.array());
       if (target.isZero(0.0)) return {};
       Spectrum best;
       double error = target.norm();
       const double omega_min = z.imag().cwiseAbs().minCoeff();
+      const double omega_0 = parameters.omega_0 > 0 ? parameters.omega_0 : omega_min;
       const VectorXd initial = loewner_poles(z, y, budget);
       if (initial.size()) {
         const Spectrum source{initial, nonnegative_fit(bath_kernel(z, weight, initial), target)};
         if (mapping == esprit_map::SHIFTED_MOBIUS) {
-          const double scale = std::max(omega_min, initial.cwiseAbs().mean());
-          compress(source, ShiftedMobiusMap{scale, 0.1 * scale}, budget, z, weight, target, best, error);
+          const double scale = parameters.omega_p > 0 ? parameters.omega_p : std::max(omega_min, initial.cwiseAbs().mean());
+          const double shift = parameters.eta > 0 ? parameters.eta : 0.1 * scale;
+          compress(source, ShiftedMobiusMap{scale, shift}, budget, z, weight, target, best, error);
         } else {
-          compress(source, JoukowskyMap{omega_min}, budget, z, weight, target, best, error);
+          compress(source, JoukowskyMap{omega_0}, budget, z, weight, target, best, error);
         }
       }
       if (error > 1e-8 * target.norm()) {
@@ -246,22 +256,30 @@ namespace green::impurity {
         source.energy.conservativeResize(active);
         source.residue.conservativeResize(active);
         if (active && mapping == esprit_map::SHIFTED_MOBIUS) {
-          for (double scale : {0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0}) {
-            for (double ratio : {0.05, 0.2, 0.5, 1.0}) {
-              compress(source, ShiftedMobiusMap{scale, ratio * scale}, budget, z, weight, target, best, error);
+          const std::vector<double> scales = parameters.omega_p > 0
+              ? std::vector<double>{parameters.omega_p} : std::vector<double>{0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0};
+          for (double scale : scales) {
+            if (parameters.eta > 0) {
+              compress(source, ShiftedMobiusMap{scale, parameters.eta}, budget, z, weight, target, best, error);
+            } else {
+              for (double ratio : {0.05, 0.2, 0.5, 1.0}) {
+                compress(source, ShiftedMobiusMap{scale, ratio * scale}, budget, z, weight, target, best, error);
+              }
             }
           }
         } else if (active) {
-          compress(source, JoukowskyMap{omega_min}, budget, z, weight, target, best, error);
+          compress(source, JoukowskyMap{omega_0}, budget, z, weight, target, best, error);
           // The first contour favors resolution near zero. Also try endpoints
           // farther up the Matsubara grid to resolve more distant real poles.
           // Every candidate is scored against the same full Matsubara grid.
-          std::vector<double> endpoints;
-          for (const auto frequency : z) {
-            if (frequency.imag() > omega_min) endpoints.push_back(frequency.imag());
-          }
-          for (size_t index : {0, 1, 2, 4, 7, 12, 20}) {
-            if (index < endpoints.size()) compress(source, JoukowskyMap{endpoints[index]}, budget, z, weight, target, best, error);
+          if (parameters.omega_0 < 0) {
+            std::vector<double> endpoints;
+            for (const auto frequency : z) {
+              if (frequency.imag() > omega_min) endpoints.push_back(frequency.imag());
+            }
+            for (size_t index : {0, 1, 2, 4, 7, 12, 20}) {
+              if (index < endpoints.size()) compress(source, JoukowskyMap{endpoints[index]}, budget, z, weight, target, best, error);
+            }
           }
         }
       }
@@ -271,9 +289,21 @@ namespace green::impurity {
   }
 
   std::pair<ztensor<4>, dtensor<2>> fit_bath_esprit(const ztensor<1>& freqs, const ztensor<4>& hyb_fun,
-                                                  const itensor<1>& bath_structure, esprit_map mapping) {
+                                                  const itensor<1>& bath_structure, esprit_map mapping,
+                                                  const esprit_map_parameters& parameters) {
     if (mapping != esprit_map::JOUKOWSKY && mapping != esprit_map::SHIFTED_MOBIUS) {
       throw std::invalid_argument("ESPRIT: unknown conformal map");
+    }
+    for (double value : {parameters.omega_p, parameters.eta, parameters.omega_0}) {
+      if (value != -1.0 && (!std::isfinite(value) || value <= 0)) {
+        throw std::invalid_argument("ESPRIT: map parameters must be positive and finite, or -1 for automatic");
+      }
+    }
+    if (mapping == esprit_map::JOUKOWSKY && (parameters.omega_p > 0 || parameters.eta > 0)) {
+      throw std::invalid_argument("ESPRIT: omega_p and eta are only used with SHIFTED_MOBIUS");
+    }
+    if (mapping == esprit_map::SHIFTED_MOBIUS && parameters.omega_0 > 0) {
+      throw std::invalid_argument("ESPRIT: omega_0 is only used with JOUKOWSKY");
     }
     std::cout << "ESPRIT conformal map: " << (mapping == esprit_map::JOUKOWSKY ? "JOUKOWSKY" : "SHIFTED_MOBIUS") << '\n';
     const auto [nw, ns, rows, nio] = hyb_fun.shape();
@@ -308,7 +338,7 @@ namespace green::impurity {
         Spectrum fit;
         try {
           if (!y.allFinite()) throw std::invalid_argument("nonfinite hybridization");
-          if (budget) fit = fit_channel(z, y, weight, budget, mapping);
+          if (budget) fit = fit_channel(z, y, weight, budget, mapping, parameters);
         } catch (const std::exception& error) {
           throw std::runtime_error(channel + ": " + error.what());
         }
@@ -322,7 +352,12 @@ namespace green::impurity {
         }
         std::cout << channel << ": " << active << "/" << budget
                   << " active poles, weighted RMS " << (weight.array() * residual.cwiseAbs().array()).matrix().norm() / weight.norm()
-                  << ", max error " << residual.cwiseAbs().maxCoeff() << '\n';
+                  << ", max error " << residual.cwiseAbs().maxCoeff();
+        if (active && mapping == esprit_map::JOUKOWSKY) std::cout << ", omega_0 = " << fit.map_scale;
+        if (active && mapping == esprit_map::SHIFTED_MOBIUS) {
+          std::cout << ", omega_p = " << fit.map_scale << ", eta = " << fit.map_shift;
+        }
+        std::cout << '\n';
         offset += 2 * budget;
       }
     }

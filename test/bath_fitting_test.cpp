@@ -498,8 +498,16 @@ TEST_CASE("ESPRIT reports a channel with no positive-residue representation") {
 
 TEST_CASE("ESPRIT recovers an identifiable bath with deterministic noise") {
   const auto method = GENERATE(green::impurity::ESPRIT, green::impurity::ESPRIT_REFINED);
-  const auto mapping = GENERATE(green::impurity::esprit_map::JOUKOWSKY, green::impurity::esprit_map::SHIFTED_MOBIUS);
-  CAPTURE(method, mapping);
+  using green::impurity::esprit_map;
+  using green::impurity::esprit_map_parameters;
+  const auto [mapping, parameters] = GENERATE(
+      std::pair{esprit_map::JOUKOWSKY, esprit_map_parameters{}},
+      std::pair{esprit_map::JOUKOWSKY, esprit_map_parameters{-1, -1, 0.75}},
+      std::pair{esprit_map::SHIFTED_MOBIUS, esprit_map_parameters{}},
+      std::pair{esprit_map::SHIFTED_MOBIUS, esprit_map_parameters{1.25, -1, -1}},
+      std::pair{esprit_map::SHIFTED_MOBIUS, esprit_map_parameters{-1, 0.15, -1}},
+      std::pair{esprit_map::SHIFTED_MOBIUS, esprit_map_parameters{1.25, 0.15, -1}});
+  CAPTURE(method, mapping, parameters.omega_p, parameters.eta, parameters.omega_0);
   using green::impurity::minimize;
   constexpr size_t nw = 100;
   ztensor<1> freqs(nw);
@@ -517,8 +525,8 @@ TEST_CASE("ESPRIT recovers an identifiable bath with deterministic noise") {
     noisy(i, 0, 0, 0) = expected + 1e-10 * std::complex<double>(std::sin(i + 1.0), std::cos(2.0 * i + 1.0));
   }
   dtensor<2> unused_guess;
-  const auto clean_fit = minimize(freqs, hybridization, unused_guess, sites, -1, method, mapping).first;
-  const auto noisy_fit = minimize(freqs, noisy, unused_guess, sites, -1, method, mapping).first;
+  const auto clean_fit = minimize(freqs, hybridization, unused_guess, sites, -1, method, mapping, parameters).first;
+  const auto noisy_fit = minimize(freqs, noisy, unused_guess, sites, -1, method, mapping, parameters).first;
   for (size_t i = 0; i < nw; ++i) {
     REQUIRE(std::abs(clean_fit(i, 0, 0, 0) - hybridization(i, 0, 0, 0)) < 1e-10);
     REQUIRE(std::abs(noisy_fit(i, 0, 0, 0) - hybridization(i, 0, 0, 0)) < 1e-8);
@@ -608,4 +616,24 @@ TEST_CASE("ESPRIT and refinement fit the sparse HDF5 bath within the site budget
       REQUIRE(refined_cost <= original_cost + 1e-12);
     }
   }
+}
+
+
+TEST_CASE("ESPRIT validates explicit conformal map parameters") {
+  using green::impurity::ESPRIT;
+  using green::impurity::esprit_map;
+  using green::impurity::minimize;
+  const ztensor<1> freqs;
+  const ztensor<4> target;
+  const dtensor<2> guess;
+  const itensor<1> sites;
+  REQUIRE_THROWS_WITH(minimize(freqs, target, guess, sites, -1, ESPRIT, esprit_map::JOUKOWSKY, {-1, -1, 0}),
+                      "ESPRIT: map parameters must be positive and finite, or -1 for automatic");
+  REQUIRE_THROWS_WITH(minimize(freqs, target, guess, sites, -1, ESPRIT, esprit_map::SHIFTED_MOBIUS,
+                               {1, std::numeric_limits<double>::infinity(), -1}),
+                      "ESPRIT: map parameters must be positive and finite, or -1 for automatic");
+  REQUIRE_THROWS_WITH(minimize(freqs, target, guess, sites, -1, ESPRIT, esprit_map::JOUKOWSKY, {1, -1, -1}),
+                      "ESPRIT: omega_p and eta are only used with SHIFTED_MOBIUS");
+  REQUIRE_THROWS_WITH(minimize(freqs, target, guess, sites, -1, ESPRIT, esprit_map::SHIFTED_MOBIUS, {-1, -1, 1}),
+                      "ESPRIT: omega_0 is only used with JOUKOWSKY");
 }

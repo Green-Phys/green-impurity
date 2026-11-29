@@ -15,13 +15,22 @@ gapless Joukowsky map and fit nonnegative residues. To select the alternative
 map, pass `--bath_fitting_esprit_map SHIFTED_MOBIUS`. The selector applies to
 both `ESPRIT` and `ESPRIT_REFINED`. The default is `JOUKOWSKY`.
 
-The Joukowsky map begins at the lowest absolute Matsubara frequency on the
-input grid and maps real
-energies to the real interval inside the unit disk. The fallback tries a
-few higher Matsubara contour endpoints while scoring every candidate over
-the same full input grid. The shifted Möbius map moves real poles temporarily
-into the lower half-plane and returns real bath energies. Both approaches fit
-the diagonal hybridization independently for each spin and orbital.
+All map parameters are optional. Omit an option or pass `-1` to select
+its automatic value. An explicit value must be positive and finite, in the
+same energy units as the Matsubara frequencies.
+
+| Option | Map | Automatic selection |
+|---|---|---|
+| `--bath_fitting_esprit_omega_0` | `JOUKOWSKY` | Starts at the smallest supplied absolute Matsubara frequency. If needed, the fitter tries some higher contour endpoints and checks each candidate against the entire input grid. |
+| `--bath_fitting_esprit_omega_p` | `SHIFTED_MOBIUS` | Starts at the larger of the smallest absolute Matsubara frequency and the mean absolute candidate pole energy. The fallback tries a preset range of scales. |
+| `--bath_fitting_esprit_eta` | `SHIFTED_MOBIUS` | Starts at `0.1 * omega_p`. The fallback tries a preset range of ratios to the scale. |
+
+An explicit parameter remains fixed during fallback. The fitter prints the
+parameters that produced each fitted channel. The Joukowsky map preserves
+the real axis without a shift. The shifted Möbius map moves real poles
+temporarily into the lower half-plane and returns real bath energies.
+Both approaches fit diagonal hybridization independently for each spin
+and orbital.
 
 ESPRIT uses the per-orbital site counts in `bath_file` as pole budgets and sets
 unused couplings to zero. It reads the existing file format and ignores the

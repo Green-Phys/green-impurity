@@ -201,11 +201,13 @@ namespace green::impurity {
   }
 
   std::pair<ztensor<4>, dtensor<2>> fit_bath_esprit(const ztensor<1>& freqs, const ztensor<4>& hyb_fun,
-                                                  const itensor<1>& bath_structure, esprit_map mapping);
+                                                  const itensor<1>& bath_structure, esprit_map mapping,
+                                                  const esprit_map_parameters& map_parameters);
 
   std::pair<ztensor<4>, dtensor<2>> minimize(const ztensor<1>& freqs, const ztensor<4>& hyb_fun,
                                               const dtensor<2>& initial_guess, const itensor<1>& bath_structure,
-                                              double freq_cutoff, bath_fitting_method method, esprit_map mapping) {
+                                              double freq_cutoff, bath_fitting_method method, esprit_map mapping,
+                                              const esprit_map_parameters& map_parameters) {
     const auto [nw, ns, rows, cols] = hyb_fun.shape();
     double max_off_diagonal = 0;
     double off_diagonal_norm = 0;
@@ -234,9 +236,9 @@ namespace green::impurity {
     switch (method) {
       case NORM_L1:
       case NORM_LINF:     return minimize_scalar(freqs, hyb_fun, initial_guess, bath_structure, freq_cutoff, method);
-      case ESPRIT:       return fit_bath_esprit(freqs, hyb_fun, bath_structure, mapping);
+      case ESPRIT:       return fit_bath_esprit(freqs, hyb_fun, bath_structure, mapping, map_parameters);
       case ESPRIT_REFINED: {
-        const auto seed = fit_bath_esprit(freqs, hyb_fun, bath_structure, mapping).second;
+        const auto seed = fit_bath_esprit(freqs, hyb_fun, bath_structure, mapping, map_parameters).second;
         return minimize_jacobian(freqs, hyb_fun, seed, bath_structure, -1.0, true);
       }
       case NORM_L2_TRAPZ: return minimize_jacobian(freqs, hyb_fun, initial_guess, bath_structure, freq_cutoff);

@@ -14,6 +14,8 @@ namespace green::impurity {
     bath_fitting_method bf_method       = p["bath_fitting_method"];
     double              bf_freq_cutoff  = p["bath_fitting_freq_cutoff"];
     esprit_map          bf_map          = p["bath_fitting_esprit_map"];
+    const esprit_map_parameters bf_map_parameters{p["bath_fitting_esprit_omega_p"], p["bath_fitting_esprit_eta"],
+                                                   p["bath_fitting_esprit_omega_0"]};
     h5pp::archive ar(_input_file, "r");
     ar["nimp"] >> _nimp;
     ar.close();
@@ -21,7 +23,7 @@ namespace green::impurity {
       case impurity_solver_type::ED: {
         std::shared_ptr<void> ed_solver(new ed_impurity_solver(p["seet_input"], p["bath_file"], p["impurity_solver_exec"],
                                                                p["impurity_solver_params"], p["seet_root_dir"],
-                                                               bf_method, bf_freq_cutoff, bf_map));
+                                                               bf_method, bf_freq_cutoff, bf_map, bf_map_parameters));
         _impurity_call = [ed_solver, this](size_t imp_n, double mu, const ztensor<3>& ovlp, const ztensor<3>& hcore_eff,
                                            const ztensor<3>& delta_1, const ztensor<4>& delta_w, const dtensor<4>& interaction,
                                            const ztensor<4>& g_w) -> std::tuple<ztensor<3>, ztensor<4>> {
@@ -48,7 +50,7 @@ namespace green::impurity {
       case impurity_solver_type::GW: {
         std::shared_ptr<void> gw_solver(new gw_impurity_solver(p["seet_input"], p["bath_file"], p["impurity_solver_exec"],
                                                                p["impurity_solver_params"], _dc_data_prefix,
-                                                               p["seet_root_dir"], bf_method, bf_freq_cutoff, bf_map));
+                                                               p["seet_root_dir"], bf_method, bf_freq_cutoff, bf_map, bf_map_parameters));
         _impurity_call = [gw_solver, this](size_t imp_n, double mu, const ztensor<3>& ovlp, const ztensor<3>& hcore_eff,
                                            const ztensor<3>& delta_1, const ztensor<4>& delta_w, const dtensor<4>& interaction,
                                            const ztensor<4>& g_w) -> std::tuple<ztensor<3>, ztensor<4>> {
