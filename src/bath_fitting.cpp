@@ -201,11 +201,11 @@ namespace green::impurity {
   }
 
   std::pair<ztensor<4>, dtensor<2>> fit_bath_esprit(const ztensor<1>& freqs, const ztensor<4>& hyb_fun,
-                                                  const itensor<1>& bath_structure, double freq_cutoff);
+                                                  const itensor<1>& bath_structure, esprit_map mapping);
 
   std::pair<ztensor<4>, dtensor<2>> minimize(const ztensor<1>& freqs, const ztensor<4>& hyb_fun,
                                               const dtensor<2>& initial_guess, const itensor<1>& bath_structure,
-                                              double freq_cutoff, bath_fitting_method method) {
+                                              double freq_cutoff, bath_fitting_method method, esprit_map mapping) {
     const auto [nw, ns, rows, cols] = hyb_fun.shape();
     double max_off_diagonal = 0;
     double off_diagonal_norm = 0;
@@ -228,13 +228,16 @@ namespace green::impurity {
               << "Ignored input across all frequencies and spins: max |Delta_ij| = " << max_off_diagonal
               << ", RMS |Delta_ij| = " << rms << " (" << off_diagonal_count << " entries)" << std::endl;
 
+    if ((method == ESPRIT || method == ESPRIT_REFINED) && freq_cutoff > 0) {
+      std::cout << "ESPRIT uses all supplied Matsubara frequencies. bath_fitting_freq_cutoff applies only to the legacy methods.\n";
+    }
     switch (method) {
       case NORM_L1:
       case NORM_LINF:     return minimize_scalar(freqs, hyb_fun, initial_guess, bath_structure, freq_cutoff, method);
-      case ESPRIT:       return fit_bath_esprit(freqs, hyb_fun, bath_structure, freq_cutoff);
+      case ESPRIT:       return fit_bath_esprit(freqs, hyb_fun, bath_structure, mapping);
       case ESPRIT_REFINED: {
-        const auto seed = fit_bath_esprit(freqs, hyb_fun, bath_structure, freq_cutoff).second;
-        return minimize_jacobian(freqs, hyb_fun, seed, bath_structure, freq_cutoff, true);
+        const auto seed = fit_bath_esprit(freqs, hyb_fun, bath_structure, mapping).second;
+        return minimize_jacobian(freqs, hyb_fun, seed, bath_structure, -1.0, true);
       }
       case NORM_L2_TRAPZ: return minimize_jacobian(freqs, hyb_fun, initial_guess, bath_structure, freq_cutoff);
       default:            return minimize_jacobian(freqs, hyb_fun, initial_guess, bath_structure, freq_cutoff);
