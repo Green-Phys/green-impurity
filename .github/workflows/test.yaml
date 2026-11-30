@@ -94,7 +94,8 @@ jobs:
       - name: Run coverage
         run: |
           lcov --capture --directory build --output-file build/coverage.info \
-            --include "$GITHUB_WORKSPACE/src/*" --include "$GITHUB_WORKSPACE/test/*"
+            --include "$GITHUB_WORKSPACE/src/*" --include "$GITHUB_WORKSPACE/test/*" \
+            --ignore-errors source,inconsistent
           lcov --list build/coverage.info
 
       - name: Upload coverage reports to Codecov
