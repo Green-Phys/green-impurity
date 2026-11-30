@@ -398,8 +398,8 @@ TEST_CASE("New Bath Fitting Stability: Jacobian + Trapezoidal") {
 
   dtensor<2> initial_guess(1, 2 * nk);
   initial_guess.set_zero();
-  const auto clean_fit = green::impurity::minimize(freqs, clean, initial_guess, bath_structure).first;
-  const auto noisy_fit = green::impurity::minimize(freqs, noisy, initial_guess, bath_structure).first;
+  const auto clean_fit = green::impurity::minimize(freqs, clean, initial_guess, bath_structure, -1.0, green::impurity::NORM_L2_TRAPZ).first;
+  const auto noisy_fit = green::impurity::minimize(freqs, noisy, initial_guess, bath_structure, -1.0, green::impurity::NORM_L2_TRAPZ).first;
 
   for (size_t iw = 0; iw < nw; ++iw) {
     CAPTURE(iw);
