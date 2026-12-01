@@ -1,4 +1,5 @@
 #include <green/impurity/bath_fitting.h>
+#include <green/impurity/bath_fitting_esprit.h>
 
 #include <algorithm>
 #include <cmath>
@@ -9,17 +10,12 @@
 #include <vector>
 
 namespace green::impurity {
-  namespace {
+  namespace esprit {
     using Eigen::Index;
-    using Eigen::MatrixXd;
     using Eigen::MatrixXcd;
-    using Eigen::VectorXd;
+    using Eigen::MatrixXd;
     using Eigen::VectorXcd;
-
-    struct Spectrum {
-      VectorXd energy;
-      VectorXd residue;
-    };
+    using Eigen::VectorXd;
 
     VectorXd stacked(const VectorXcd& values) {
       VectorXd result(2 * values.size());
@@ -35,15 +31,14 @@ namespace green::impurity {
       return kernel;
     }
 
-    // Lawson-Hanson active-set NNLS. QR on the passive columns avoids normal equations.
-    VectorXd nonnegative_fit(const MatrixXd& kernel, const VectorXd& target) {
+    VectorXd nonnegative_fit(const MatrixXd& kernel, const VectorXd& target, Index max_iterations) {
       VectorXd norms = kernel.colwise().norm();
       MatrixXd normalized = kernel * norms.cwiseInverse().asDiagonal();
       VectorXd x = VectorXd::Zero(kernel.cols());
       std::vector<Index> passive;
       std::vector<bool> available(kernel.cols(), true);
       const double tolerance = 1e-13 * target.norm();
-      const Index limit = 10 * kernel.cols();
+      const Index limit = max_iterations < 0 ? 10 * kernel.cols() : max_iterations;
       Index iterations = 0;
       while (iterations < limit) {
         const VectorXd gradient = normalized.transpose() * (target - normalized * x);
@@ -87,8 +82,6 @@ namespace green::impurity {
       throw std::runtime_error("nonnegative residue solve did not converge");
     }
 
-    // Positive Hermitian Loewner realization of a finite Stieltjes bath.
-    // It gives an accurate initial spectrum for exactly representable data.
     VectorXd loewner_poles(const VectorXcd& z, const VectorXcd& y, Index budget) {
       std::vector<Index> upper;
       for (Index i = 0; i < z.size(); ++i) {
@@ -121,8 +114,6 @@ namespace green::impurity {
       return poles.eigenvalues();
     }
 
-    // MiniPole's infinite real-frequency map and shifted Hankel ESPRIT
-    // (Zhang, Yu and Gull, Phys. Rev. B 110, 235131).
     void compress(const Spectrum& source, double scale, double shift, Index budget, const VectorXcd& z,
                   const VectorXd& weight, const VectorXd& target, Spectrum& best, double& best_error) {
       const Index max_rank = std::min(budget, source.energy.size());
@@ -210,10 +201,11 @@ namespace green::impurity {
       if (!best.energy.size()) throw std::runtime_error("no real poles with positive residues");
       return best;
     }
-  }
+  }  // namespace esprit
 
   std::pair<ztensor<4>, dtensor<2>> fit_bath_esprit(const ztensor<1>& freqs, const ztensor<4>& hyb_fun,
-                                                  const itensor<1>& bath_structure, double freq_cutoff) {
+                                                    const itensor<1>& bath_structure, double freq_cutoff) {
+    using namespace esprit;
     const auto [nw, ns, rows, nio] = hyb_fun.shape();
     if (freqs.size() != nw || rows != nio || bath_structure.size() != nio || !std::isfinite(freq_cutoff) ||
         std::any_of(bath_structure.begin(), bath_structure.end(), [](int sites) { return sites < 0; })) {

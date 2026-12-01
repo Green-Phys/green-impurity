@@ -1,9 +1,11 @@
 #include "green/impurity/bath_fitting.h"
+#include "green/impurity/bath_fitting_esprit.h"
 
 #include <green/h5pp/archive.h>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/catch_approx.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 
 #include <limits>
@@ -489,6 +491,21 @@ TEST_CASE("ESPRIT reports a channel with no positive-residue representation") {
   const auto [fit, bath] = minimize(freqs, hybridization, unused_guess, sites, -1, ESPRIT);
   REQUIRE(bath.size() == 0);
   for (const auto value : fit) REQUIRE(value == std::complex<double>{});
+}
+
+TEST_CASE("ESPRIT nonnegative residue solve") {
+  using green::impurity::esprit::nonnegative_fit;
+  Eigen::MatrixXd kernel(3, 2);
+  kernel << 1.0, 0.0,
+            0.0, 1.0,
+            1.0, 1.0;
+  Eigen::VectorXd target(3);
+  target << 2.0, -1.0, 1.0;
+  // The unconstrained solution has a negative second component; NNLS clamps it to zero.
+  const Eigen::VectorXd x = nonnegative_fit(kernel, target);
+  REQUIRE(x(0) == Catch::Approx(1.5));
+  REQUIRE(x(1) == 0.0);
+  REQUIRE_THROWS_WITH(nonnegative_fit(kernel, target, 0), "nonnegative residue solve did not converge");
 }
 
 TEST_CASE("ESPRIT recovers an identifiable bath with deterministic noise") {

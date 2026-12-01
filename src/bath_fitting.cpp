@@ -1,4 +1,5 @@
 #include <green/impurity/bath_fitting.h>
+#include <green/impurity/bath_fitting_esprit.h>
 
 #include <algorithm>
 #include <cmath>
@@ -168,9 +169,6 @@ namespace green::impurity {
     }
     return std::make_pair(compute_hyb_fun(freqs, res, bath_structure, ns, nio), res);
   }
-
-  std::pair<ztensor<4>, dtensor<2>> fit_bath_esprit(const ztensor<1>& freqs, const ztensor<4>& hyb_fun,
-                                                  const itensor<1>& bath_structure, double freq_cutoff);
 
   std::pair<ztensor<4>, dtensor<2>> minimize(const ztensor<1>& freqs, const ztensor<4>& hyb_fun,
                                               const dtensor<2>& initial_guess, const itensor<1>& bath_structure,
