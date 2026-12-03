@@ -22,6 +22,7 @@ namespace green::impurity {
    *   NORM_L1       — sum of absolute residuals (scalar cost, numerical Jacobian)
    *   NORM_LINF     — max absolute residual (scalar cost, numerical Jacobian)
    *   NORM_L2_TRAPZ — weighted least-squares with trapezoidal quadrature and analytical Jacobian
+   *   ESPRIT        — real-frequency pole extraction with nonnegative residues (see bath_fitting_esprit.h)
    */
   enum class esprit_map { JOUKOWSKY, SHIFTED_MOBIUS };
 
