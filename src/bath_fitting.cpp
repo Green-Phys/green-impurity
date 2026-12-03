@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <numeric>
 
 namespace green::impurity {
@@ -119,11 +120,11 @@ namespace green::impurity {
    */
   static std::pair<ztensor<4>, dtensor<2>> minimize_jacobian(const ztensor<1>& freqs, const ztensor<4>& hyb_fun,
                                                              const dtensor<2>& initial_guess, const itensor<1>& bath_structure,
-                                                             double freq_cutoff) {
+                                                             double freq_cutoff, bool esprit_seed = false) {
     size_t     ns  = hyb_fun.shape()[1];
     size_t     nio = hyb_fun.shape()[3];
     dtensor<2> res(ns, std::reduce(bath_structure.begin(), bath_structure.end()) * 2);
-    std::cout << "Bath fitting (NORM_L2_TRAPZ): " << ns << " spin(s), " << nio << " orbital(s)";
+    std::cout << "Bath fitting (" << (esprit_seed ? "ESPRIT_REFINED nonlinear stage" : "NORM_L2_TRAPZ") << "): " << ns << " spin(s), " << nio << " orbital(s)";
     if (freq_cutoff > 0)
       std::cout << ", freq_cutoff = " << freq_cutoff;
     else
@@ -145,14 +146,44 @@ namespace green::impurity {
         hybridization_function_error_jacobian function_error(freqs, hyb_fun, bath_structure, io, is, freq_cutoff);
         optimizer.setObjective(function_error);
 
-        // Improve initial guess from hybridization function structure
-        dtensor<2> improved_guess = initial_guess;
-        improve_initial_guess(freqs, hyb_fun, improved_guess, bath_structure, is, io);
-
         Eigen::VectorXd initialGuess(ik);
-        for (size_t i = 0; i < ik; ++i) initialGuess(i) = improved_guess(is, i + shift);
+        if (esprit_seed) {
+          for (size_t i = 0; i < ik; ++i) initialGuess(i) = initial_guess(is, i + shift);
+        } else {
+          dtensor<2> improved_guess = initial_guess;
+          improve_initial_guess(freqs, hyb_fun, improved_guess, bath_structure, is, io);
+          for (size_t i = 0; i < ik; ++i) initialGuess(i) = improved_guess(is, i + shift);
+        }
+        if (esprit_seed && initialGuess.head(ik / 2).isZero(0.0)) {
+          if (ik) std::fill_n(res(is).begin() + shift, ik, 0.0);
+          std::cout << "\t\t\tESPRIT refinement skipped: no active poles" << std::endl;
+          shift += ik;
+          continue;
+        }
         std::cout << "\t\t\tInitial guess: " << initialGuess.transpose() << std::endl;
         auto result = optimizer.minimize(initialGuess);
+
+        if (esprit_seed) {
+          Eigen::VectorXd seed_residual;
+          Eigen::MatrixXd jacobian;
+          function_error(initialGuess, seed_residual, jacobian);
+          const double seed_cost = seed_residual.squaredNorm() / 2;
+          double refined_cost = std::numeric_limits<double>::infinity();
+          if (result.xval.allFinite()) {
+            Eigen::VectorXd refined_residual;
+            function_error(result.xval, refined_residual, jacobian);
+            refined_cost = refined_residual.squaredNorm() / 2;
+          }
+          const bool accept = result.succeeded && result.converged && refined_cost < seed_cost;
+          std::cout << "\t\t\tESPRIT refinement " << (accept ? "accepted" : "kept ESPRIT seed")
+                    << " (weighted cost " << seed_cost << " -> " << refined_cost << ", "
+                    << result.iterations << " iterations, converged: " << (result.converged ? "yes" : "no") << ")"
+                    << std::endl;
+          if (!accept) {
+            result.xval = initialGuess;
+            result.fval = seed_residual;
+          }
+        }
 
         double fval_abs_min = result.fval.cwiseAbs().minCoeff();
         double fval_abs_max = result.fval.cwiseAbs().maxCoeff();
@@ -172,7 +203,8 @@ namespace green::impurity {
 
   std::pair<ztensor<4>, dtensor<2>> minimize(const ztensor<1>& freqs, const ztensor<4>& hyb_fun,
                                               const dtensor<2>& initial_guess, const itensor<1>& bath_structure,
-                                              double freq_cutoff, bath_fitting_method method) {
+                                              double freq_cutoff, bath_fitting_method method, esprit_map mapping,
+                                              const esprit_map_parameters& map_parameters) {
     const auto [nw, ns, rows, cols] = hyb_fun.shape();
     double max_off_diagonal = 0;
     double off_diagonal_norm = 0;
@@ -195,10 +227,17 @@ namespace green::impurity {
               << "Ignored input across all frequencies and spins: max |Delta_ij| = " << max_off_diagonal
               << ", RMS |Delta_ij| = " << rms << " (" << off_diagonal_count << " entries)" << std::endl;
 
+    if ((method == ESPRIT || method == ESPRIT_REFINED) && freq_cutoff > 0) {
+      std::cout << "ESPRIT uses all supplied Matsubara frequencies. bath_fitting_freq_cutoff applies only to the legacy methods.\n";
+    }
     switch (method) {
       case NORM_L1:
       case NORM_LINF:     return minimize_scalar(freqs, hyb_fun, initial_guess, bath_structure, freq_cutoff, method);
-      case ESPRIT:       return fit_bath_esprit(freqs, hyb_fun, bath_structure, freq_cutoff);
+      case ESPRIT:       return fit_bath_esprit(freqs, hyb_fun, bath_structure, mapping, map_parameters);
+      case ESPRIT_REFINED: {
+        const auto seed = fit_bath_esprit(freqs, hyb_fun, bath_structure, mapping, map_parameters).second;
+        return minimize_jacobian(freqs, hyb_fun, seed, bath_structure, -1.0, true);
+      }
       case NORM_L2_TRAPZ: return minimize_jacobian(freqs, hyb_fun, initial_guess, bath_structure, freq_cutoff);
       default:            return minimize_jacobian(freqs, hyb_fun, initial_guess, bath_structure, freq_cutoff);
     }

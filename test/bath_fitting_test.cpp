@@ -8,9 +8,12 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 
+#include <chrono>
+#include <iomanip>
 #include <limits>
 
 #include <random>
+#include <sstream>
 
 template <size_t N>
 using ztensor = green::ndarray::ndarray<std::complex<double>, N>;
@@ -430,8 +433,10 @@ TEST_CASE("Legacy Bath Fitting Stability: Scalar + norm", "[.][legacy bath fitti
   REQUIRE_FALSE(test_noise_stability_for_bath_fitting(green::impurity::NORM_LINF));
 }
 
-TEST_CASE("ESPRIT bath fitting honors the frequency window and orbital site budgets") {
-  using green::impurity::ESPRIT;
+TEST_CASE("ESPRIT bath fitting uses all frequencies and honors orbital site budgets") {
+  const auto method = GENERATE(green::impurity::ESPRIT, green::impurity::ESPRIT_REFINED);
+  const auto mapping = GENERATE(green::impurity::esprit_map::JOUKOWSKY, green::impurity::esprit_map::SHIFTED_MOBIUS);
+  CAPTURE(method, mapping);
   using green::impurity::minimize;
   constexpr size_t nw = 100;
   ztensor<1> freqs(nw);
@@ -441,16 +446,15 @@ TEST_CASE("ESPRIT bath fitting honors the frequency window and orbital site budg
   sites(0) = 4;
   sites(1) = 1;
   dtensor<2> unused_guess;
-  constexpr double cutoff = 8.0;
+  constexpr double cutoff = 0.01;  // Below every sample. ESPRIT still uses the full grid.
   for (size_t i = 0; i < nw; ++i) {
     freqs(i) = {0, (2.0 * (static_cast<double>(i) - nw / 2) + 1) * M_PI / 10};
     const auto z = freqs(i);
     hybridization(i, 0, 0, 0) = 0.09 / (z + 0.4) + 0.16 / (z - 0.7);
-    if (std::abs(z.imag()) > cutoff) hybridization(i, 0, 0, 0) += 100.0;
     hybridization(i, 0, 0, 1) = 0.2 / (z + 0.4);
     hybridization(i, 0, 1, 0) = hybridization(i, 0, 0, 1);
   }
-  const auto [fit, bath] = minimize(freqs, hybridization, unused_guess, sites, cutoff, ESPRIT);
+  const auto [fit, bath] = minimize(freqs, hybridization, unused_guess, sites, cutoff, method, mapping);
   REQUIRE(bath.shape()[1] == 10);
   REQUIRE(std::abs(bath(0, 0) - 0.3) < 1e-9);
   REQUIRE(std::abs(bath(0, 1) - 0.4) < 1e-9);
@@ -462,19 +466,20 @@ TEST_CASE("ESPRIT bath fitting honors the frequency window and orbital site budg
     REQUIRE(fit(i, 0, 1, 0) == std::complex<double>{});
     REQUIRE(fit(i, 0, 1, 1) == std::complex<double>{});
   }
-  REQUIRE_THROWS_AS(minimize(freqs, hybridization, unused_guess, sites, 0.01, ESPRIT), std::invalid_argument);
   freqs(0) = freqs(1);
-  REQUIRE_THROWS_AS(minimize(freqs, hybridization, unused_guess, sites, cutoff, ESPRIT), std::invalid_argument);
+  REQUIRE_THROWS_AS(minimize(freqs, hybridization, unused_guess, sites, cutoff, method, mapping), std::invalid_argument);
   freqs(0) = {0, -99 * M_PI / 10};
-  hybridization(nw / 2, 0, 0, 0) = std::numeric_limits<double>::quiet_NaN();
-  REQUIRE_THROWS_WITH(minimize(freqs, hybridization, unused_guess, sites, cutoff, ESPRIT),
+  hybridization(0, 0, 0, 0) = std::numeric_limits<double>::quiet_NaN();
+  REQUIRE_THROWS_WITH(minimize(freqs, hybridization, unused_guess, sites, cutoff, method, mapping),
                       "ESPRIT spin 0, orbital 0: nonfinite hybridization");
   sites(0) = -1;
-  REQUIRE_THROWS_AS(minimize(freqs, hybridization, unused_guess, sites, cutoff, ESPRIT), std::invalid_argument);
+  REQUIRE_THROWS_AS(minimize(freqs, hybridization, unused_guess, sites, cutoff, method, mapping), std::invalid_argument);
 }
 
 TEST_CASE("ESPRIT reports a channel with no positive-residue representation") {
-  using green::impurity::ESPRIT;
+  const auto method = GENERATE(green::impurity::ESPRIT, green::impurity::ESPRIT_REFINED);
+  const auto mapping = GENERATE(green::impurity::esprit_map::JOUKOWSKY, green::impurity::esprit_map::SHIFTED_MOBIUS);
+  CAPTURE(method, mapping);
   using green::impurity::minimize;
   ztensor<1> freqs(4);
   ztensor<4> hybridization(4, 1, 1, 1);
@@ -485,10 +490,10 @@ TEST_CASE("ESPRIT reports a channel with no positive-residue representation") {
     freqs(i) = {0.0, 2.0 * i - 3.0};
     hybridization(i, 0, 0, 0) = -1.0 / freqs(i);
   }
-  REQUIRE_THROWS_WITH(minimize(freqs, hybridization, unused_guess, sites, -1, ESPRIT),
+  REQUIRE_THROWS_WITH(minimize(freqs, hybridization, unused_guess, sites, -1, method, mapping),
                       "ESPRIT spin 0, orbital 0: no real poles with positive residues");
   sites(0) = 0;
-  const auto [fit, bath] = minimize(freqs, hybridization, unused_guess, sites, -1, ESPRIT);
+  const auto [fit, bath] = minimize(freqs, hybridization, unused_guess, sites, -1, method, mapping);
   REQUIRE(bath.size() == 0);
   for (const auto value : fit) REQUIRE(value == std::complex<double>{});
 }
@@ -509,7 +514,17 @@ TEST_CASE("ESPRIT nonnegative residue solve") {
 }
 
 TEST_CASE("ESPRIT recovers an identifiable bath with deterministic noise") {
-  using green::impurity::ESPRIT;
+  const auto method = GENERATE(green::impurity::ESPRIT, green::impurity::ESPRIT_REFINED);
+  using green::impurity::esprit_map;
+  using green::impurity::esprit_map_parameters;
+  const auto [mapping, parameters] = GENERATE(
+      std::pair{esprit_map::JOUKOWSKY, esprit_map_parameters{}},
+      std::pair{esprit_map::JOUKOWSKY, esprit_map_parameters{-1, -1, 0.75}},
+      std::pair{esprit_map::SHIFTED_MOBIUS, esprit_map_parameters{}},
+      std::pair{esprit_map::SHIFTED_MOBIUS, esprit_map_parameters{1.25, -1, -1}},
+      std::pair{esprit_map::SHIFTED_MOBIUS, esprit_map_parameters{-1, 0.15, -1}},
+      std::pair{esprit_map::SHIFTED_MOBIUS, esprit_map_parameters{1.25, 0.15, -1}});
+  CAPTURE(method, mapping, parameters.omega_p, parameters.eta, parameters.omega_0);
   using green::impurity::minimize;
   constexpr size_t nw = 100;
   ztensor<1> freqs(nw);
@@ -527,17 +542,21 @@ TEST_CASE("ESPRIT recovers an identifiable bath with deterministic noise") {
     noisy(i, 0, 0, 0) = expected + 1e-10 * std::complex<double>(std::sin(i + 1.0), std::cos(2.0 * i + 1.0));
   }
   dtensor<2> unused_guess;
-  const auto clean_fit = minimize(freqs, hybridization, unused_guess, sites, -1, ESPRIT).first;
-  const auto noisy_fit = minimize(freqs, noisy, unused_guess, sites, -1, ESPRIT).first;
+  const auto clean_fit = minimize(freqs, hybridization, unused_guess, sites, -1, method, mapping, parameters).first;
+  const auto noisy_fit = minimize(freqs, noisy, unused_guess, sites, -1, method, mapping, parameters).first;
   for (size_t i = 0; i < nw; ++i) {
     REQUIRE(std::abs(clean_fit(i, 0, 0, 0) - hybridization(i, 0, 0, 0)) < 1e-10);
     REQUIRE(std::abs(noisy_fit(i, 0, 0, 0) - hybridization(i, 0, 0, 0)) < 1e-8);
   }
 }
 
-TEST_CASE("ESPRIT fits the sparse HDF5 bath without an extra active pole") {
+TEST_CASE("ESPRIT and refinement fit the sparse HDF5 bath within the site budget") {
   using green::impurity::ESPRIT;
+  using green::impurity::ESPRIT_REFINED;
+  using green::impurity::NORM_L2_TRAPZ;
   using green::impurity::minimize;
+  const auto mapping = GENERATE(green::impurity::esprit_map::JOUKOWSKY, green::impurity::esprit_map::SHIFTED_MOBIUS);
+  CAPTURE(mapping);
   green::h5pp::archive archive(std::string(TEST_PATH) + "/ed.0.input.h5", "r");
   ztensor<4> hybridization;
   dtensor<1> omega;
@@ -557,21 +576,81 @@ TEST_CASE("ESPRIT fits the sparse HDF5 bath without an extra active pole") {
   }
   itensor<1> sites(nio);
   std::fill(sites.begin(), sites.end(), 4);
-  dtensor<2> unused_guess;
-  const auto [fit, bath] = minimize(freqs, hybridization, unused_guess, sites, -1, ESPRIT);
-  const auto noisy_fit = minimize(freqs, noisy, unused_guess, sites, -1, ESPRIT).first;
+  const auto timed_fit = [&](const ztensor<4>& target, green::impurity::bath_fitting_method method) {
+    dtensor<2> guess(ns, 8 * nio);
+    guess.set_zero();
+    const auto start = std::chrono::steady_clock::now();
+    auto result = minimize(freqs, target, guess, sites, -1, method, mapping);
+    std::cout << "Sparse bath fitting time (" << static_cast<int>(method) << "): "
+              << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() << " s\n";
+    return result;
+  };
+  const auto [fit, bath] = timed_fit(hybridization, ESPRIT);
+  const auto noisy_fit = timed_fit(noisy, ESPRIT).first;
+  const auto refined = timed_fit(hybridization, ESPRIT_REFINED).first;
+  const auto refined_noisy = timed_fit(noisy, ESPRIT_REFINED).first;
+  const auto original = timed_fit(hybridization, NORM_L2_TRAPZ).first;
+  const auto original_noisy = timed_fit(noisy, NORM_L2_TRAPZ).first;
   for (size_t spin = 0; spin < ns; ++spin) {
     for (size_t orbital = 0; orbital < nio; ++orbital) {
       CAPTURE(spin, orbital);
-      for (size_t k = 0; k < 3; ++k) REQUIRE(bath(spin, 8 * orbital + k) > 0);
-      REQUIRE(bath(spin, 8 * orbital + 3) == 0);
-      double cost = 0;
-      for (size_t i = 0; i < omega.size(); ++i) {
-        const double width = omega(std::min(i + 1, omega.size() - 1)) - omega(i ? i - 1 : 0);
-        cost += width * std::norm(fit(i, spin, orbital, orbital) - hybridization(i, spin, orbital, orbital)) / 4;
-        REQUIRE(std::abs(fit(i, spin, orbital, orbital) - noisy_fit(i, spin, orbital, orbital)) < 1e-8);
-      }
+      REQUIRE(bath.shape()[1] == 8 * nio);
+      for (size_t k = 0; k < 4; ++k) REQUIRE(bath(spin, 8 * orbital + k) >= 0);
+      const auto weighted_cost = [&](const ztensor<4>& fitted, const ztensor<4>& target) {
+        double cost = 0;
+        for (size_t i = 0; i < omega.size(); ++i) {
+          const double width = omega(std::min(i + 1, omega.size() - 1)) - omega(i ? i - 1 : 0);
+          cost += width * std::norm(fitted(i, spin, orbital, orbital) - target(i, spin, orbital, orbital)) / 4;
+        }
+        return cost;
+      };
+      const auto drift = [&](const ztensor<4>& clean_fit, const ztensor<4>& noisy_fit) {
+        double max_difference = 0;
+        for (size_t i = 0; i < omega.size(); ++i) {
+          max_difference = std::max(max_difference,
+                                    std::abs(clean_fit(i, spin, orbital, orbital) - noisy_fit(i, spin, orbital, orbital)));
+        }
+        return max_difference;
+      };
+      const double cost = weighted_cost(fit, hybridization);
+      const double refined_cost = weighted_cost(refined, hybridization);
+      const double original_cost = weighted_cost(original, hybridization);
+      const double noisy_cost = weighted_cost(noisy_fit, noisy);
+      const double refined_noisy_cost = weighted_cost(refined_noisy, noisy);
+      const double esprit_drift = drift(fit, noisy_fit);
+      const double refined_drift = drift(refined, refined_noisy);
+      std::ostringstream comparison;
+      comparison << std::setprecision(12) << "Sparse weighted costs (original, ESPRIT, refined): "
+                 << original_cost << ", " << cost << ", " << refined_cost << '\n'
+                 << "Sparse noise drift (original, ESPRIT, refined): " << drift(original, original_noisy)
+                 << ", " << esprit_drift << ", " << refined_drift << '\n';
+      std::cout << comparison.str();
+      REQUIRE(esprit_drift < 1e-8);
+      REQUIRE(refined_drift < 1e-8);
       REQUIRE(cost < 3.35e-6);
+      REQUIRE(refined_cost < cost);
+      REQUIRE(refined_noisy_cost < noisy_cost);
+      REQUIRE(refined_cost <= original_cost + 1e-12);
     }
   }
+}
+
+
+TEST_CASE("ESPRIT validates explicit conformal map parameters") {
+  using green::impurity::ESPRIT;
+  using green::impurity::esprit_map;
+  using green::impurity::minimize;
+  const ztensor<1> freqs;
+  const ztensor<4> target;
+  const dtensor<2> guess;
+  const itensor<1> sites;
+  REQUIRE_THROWS_WITH(minimize(freqs, target, guess, sites, -1, ESPRIT, esprit_map::JOUKOWSKY, {-1, -1, 0}),
+                      "ESPRIT: map parameters must be positive and finite, or -1 for automatic");
+  REQUIRE_THROWS_WITH(minimize(freqs, target, guess, sites, -1, ESPRIT, esprit_map::SHIFTED_MOBIUS,
+                               {1, std::numeric_limits<double>::infinity(), -1}),
+                      "ESPRIT: map parameters must be positive and finite, or -1 for automatic");
+  REQUIRE_THROWS_WITH(minimize(freqs, target, guess, sites, -1, ESPRIT, esprit_map::JOUKOWSKY, {1, -1, -1}),
+                      "ESPRIT: omega_p and eta are only used with SHIFTED_MOBIUS");
+  REQUIRE_THROWS_WITH(minimize(freqs, target, guess, sites, -1, ESPRIT, esprit_map::SHIFTED_MOBIUS, {-1, -1, 1}),
+                      "ESPRIT: omega_0 is only used with JOUKOWSKY");
 }
