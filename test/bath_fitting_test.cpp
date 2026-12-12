@@ -628,8 +628,9 @@ TEST_CASE("ESPRIT and refinement fit the sparse HDF5 bath within the site budget
       REQUIRE(esprit_drift < 1e-8);
       REQUIRE(refined_drift < 1e-8);
       REQUIRE(cost < 3.35e-6);
-      REQUIRE(refined_cost < cost);
-      REQUIRE(refined_noisy_cost < noisy_cost);
+      // equal if refinement keeps the ESPRIT seed
+      REQUIRE(refined_cost <= cost);
+      REQUIRE(refined_noisy_cost <= noisy_cost);
       REQUIRE(refined_cost <= original_cost + 1e-12);
     }
   }

@@ -174,7 +174,8 @@ namespace green::impurity {
             function_error(result.xval, refined_residual, jacobian);
             refined_cost = refined_residual.squaredNorm() / 2;
           }
-          const bool accept = result.succeeded && result.converged && refined_cost < seed_cost;
+          // A lower cost is enough: a fit that stopped at the iteration limit can still improve on the seed.
+          const bool accept = result.succeeded && refined_cost < seed_cost;
           std::cout << "\t\t\tESPRIT refinement " << (accept ? "accepted" : "kept ESPRIT seed")
                     << " (weighted cost " << seed_cost << " -> " << refined_cost << ", "
                     << result.iterations << " iterations, converged: " << (result.converged ? "yes" : "no") << ")"

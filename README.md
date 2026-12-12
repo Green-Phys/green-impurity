@@ -40,5 +40,7 @@ frequencies and report active pole counts and fit errors.
 
 Use `--bath_fitting_method ESPRIT_REFINED` to pass the ESPRIT result to the
 same nonlinear optimizer used by `NORM_L2_TRAPZ`. The fitter retains the
-ESPRIT result for any channel where refinement fails to converge or fails
-to lower the weighted objective on the full Matsubara grid.
+ESPRIT result for any channel where the optimizer fails or does not lower
+the weighted objective on the full Matsubara grid. A refined fit that stops
+at the iteration limit is kept if it lowers the objective; the output
+reports whether each channel converged.
