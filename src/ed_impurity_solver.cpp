@@ -8,12 +8,25 @@
 
 namespace green::impurity {
 
+  std::string build_ed_command(const std::string& exec, const std::string& user_params, const std::string& input_file,
+                               const std::string& output_file, int nsites, int norbitals, double beta,
+                               const std::string& grid_file) {
+    std::string cmd = exec + " " + user_params + " --NSITES=" + std::to_string(nsites) + " --NSPINS=2" +
+                      " --INPUT_FILE=" + input_file + " --OUTPUT_FILE=" + output_file + " --solver.SECTOR=false" +
+                      " --siam.NORBITALS=" + std::to_string(norbitals) + " --lanc.BETA=" + std::to_string(beta);
+    if (!grid_file.empty()) {
+      cmd += " --FREQ_FILE=" + grid_file + " --FREQ_PATH=/fermi/ngrid";
+    }
+    return cmd;
+  }
+
   ed_impurity_solver::ed_impurity_solver(const std::string& input_file, const std::string& bath_file,
                                          const std::string& impurity_solver_exec, const std::string& impurity_solver_params,
-                                         const std::string& root, bath_fitting_method bf_method, double bf_freq_cutoff, esprit_map bf_map,
-                                         esprit_map_parameters bf_map_parameters) :
+                                         const std::string& root, const std::string& grid_file, bath_fitting_method bf_method,
+                                         double bf_freq_cutoff, esprit_map bf_map, esprit_map_parameters bf_map_parameters) :
       _input_file(input_file), _impurity_solver_exec(impurity_solver_exec), _impurity_solver_params(impurity_solver_params),
-      _root(root), _bf_method(bf_method), _bf_freq_cutoff(bf_freq_cutoff), _bf_map(bf_map), _bf_map_parameters(bf_map_parameters) {
+      _root(root), _grid_file(grid_file), _bf_method(bf_method), _bf_freq_cutoff(bf_freq_cutoff), _bf_map(bf_map),
+      _bf_map_parameters(bf_map_parameters) {
     size_t        nimp;
     h5pp::archive ar(input_file, "r");
     ar["nimp"] >> nimp;
@@ -151,11 +164,10 @@ namespace green::impurity {
       }
       data.close();
     }
-    std::string run = (_impurity_solver_exec + " " + _impurity_solver_params + " --NSITES=" + std::to_string(nio + nb) +
-                       " --NSPINS=" + std::to_string(2) + " --INPUT_FILE=" + _root + "/ed." + std::to_string(imp_n) +
-                       ".input.h5" + " --OUTPUT_FILE=" + _root + "/ed." + std::to_string(imp_n) + ".result.h5" +
-                       " --arpack.SECTOR=false --siam.NORBITALS=" + std::to_string(nio) +
-                       " --lanc.BETA=" + std::to_string(ft.sd().beta()));
+    const std::string input_file  = _root + "/ed." + std::to_string(imp_n) + ".input.h5";
+    const std::string output_file = _root + "/ed." + std::to_string(imp_n) + ".result.h5";
+    std::string       run         = build_ed_command(_impurity_solver_exec, _impurity_solver_params, input_file, output_file,
+                                                      static_cast<int>(nio + nb), static_cast<int>(nio), ft.sd().beta(), _grid_file);
     int sysresult = std::system(run.c_str());
     if (sysresult != 0) {
       throw impurity_solver_exec_error("ED impurity child process failed with code " + std::to_string(sysresult));
