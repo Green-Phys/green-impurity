@@ -24,7 +24,15 @@ namespace green::impurity {
    *   NORM_L2_TRAPZ — weighted least-squares with trapezoidal quadrature and analytical Jacobian
    *   ESPRIT        — real-frequency pole extraction with nonnegative residues (see bath_fitting_esprit.h)
    */
-  enum bath_fitting_method { NORM_L1, NORM_LINF, NORM_L2_TRAPZ, ESPRIT };
+  enum class esprit_map { JOUKOWSKY, SHIFTED_MOBIUS };
+
+  struct esprit_map_parameters {
+    double omega_p = -1.0;
+    double eta     = -1.0;
+    double omega_0 = -1.0;
+  };
+
+  enum bath_fitting_method { NORM_L1, NORM_LINF, NORM_L2_TRAPZ, ESPRIT, ESPRIT_REFINED };
 
   inline impurity_solver_type parse_impurity_solver_type(const std::string& s) {
     if (s == "ED") return impurity_solver_type::ED;
@@ -80,11 +88,18 @@ namespace green::impurity {
                                  "NORM_L2_TRAPZ (per-frequency least-squares with analytical Jacobian and trapezoidal weighting), "
                                  "NORM_L1 (sum of absolute residuals), "
                                  "NORM_LINF (max absolute residual), "
-                                 "ESPRIT (real-frequency pole extraction with nonnegative residues)",
+                                 "ESPRIT (real-frequency pole extraction with nonnegative residues), "
+                                 "ESPRIT_REFINED (ESPRIT followed by weighted nonlinear refinement)",
                                  NORM_L2_TRAPZ);
+    p.define<esprit_map>("bath_fitting_esprit_map",
+                         "Conformal map for ESPRIT and ESPRIT_REFINED (JOUKOWSKY or SHIFTED_MOBIUS).",
+                         esprit_map::JOUKOWSKY);
+    p.define<double>("bath_fitting_esprit_omega_p", "SHIFTED_MOBIUS scale. Positive value or -1 for automatic.", -1.0);
+    p.define<double>("bath_fitting_esprit_eta", "SHIFTED_MOBIUS downward shift. Positive value or -1 for automatic.", -1.0);
+    p.define<double>("bath_fitting_esprit_omega_0", "JOUKOWSKY contour endpoint. Positive value or -1 for automatic.", -1.0);
     p.define<double>("bath_fitting_freq_cutoff",
-                     "Frequency cutoff for bath fitting. Frequencies with |omega_imag| > cutoff are excluded. "
-                     "Negative value disables cutoff (use all frequencies).",
+                     "Frequency cutoff for nonlinear methods other than ESPRIT_REFINED. ESPRIT methods use all samples. "
+                     "Frequencies with |omega_imag| > a positive cutoff are excluded.",
                      -1.0);
   }
 }

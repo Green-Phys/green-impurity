@@ -7,6 +7,7 @@
 #include <limits>
 #include <numeric>
 #include <stdexcept>
+#include <type_traits>
 #include <vector>
 
 namespace green::impurity {
@@ -114,37 +115,83 @@ namespace green::impurity {
       return poles.eigenvalues();
     }
 
-    void compress(const Spectrum& source, double scale, double shift, Index budget, const VectorXcd& z,
+    // MiniPole's ConMapGapless. The imaginary-axis rays map to the unit
+    // circle and real energies map to the real interval (-1, 1).
+    struct JoukowskyMap {
+      using Scalar = double;
+      double omega_min;
+
+      std::pair<double, double> mapped_pole(double energy) const {
+        const double q = energy / (std::hypot(energy, omega_min) + omega_min);
+        const double denominator = 1 - q * q;
+        return {q, denominator * denominator / (2 * omega_min * (1 + q * q))};
+      }
+
+      std::pair<double, double> parameters() const { return {omega_min, 0}; }
+
+      double energy(std::complex<double> root) const {
+        const double q = root.real();
+        if (std::abs(root.imag()) > 1e-12 || std::abs(q) >= 1) return std::numeric_limits<double>::quiet_NaN();
+        return 2 * omega_min * q / (1 - q * q);
+      }
+    };
+
+    // MiniPole's ConMapRfInf. Shift real energies inside the mapped disk.
+    struct ShiftedMobiusMap {
+      using Scalar = std::complex<double>;
+      double scale;
+      double shift;
+
+      std::pair<Scalar, Scalar> mapped_pole(double energy) const {
+        const Scalar a(0, scale);
+        const Scalar pole(energy, -shift);
+        const Scalar q = (pole + a) / (pole - a);
+        return {q, (q - 1.0) * (q - 1.0) / (-2.0 * a)};
+      }
+
+      std::pair<double, double> parameters() const { return {scale, shift}; }
+
+      double energy(Scalar q) const {
+        if (std::abs(q) >= 1) return std::numeric_limits<double>::quiet_NaN();
+        // The imaginary shift is undone when projecting back to real energies.
+        return (Scalar(0, scale) * (q + 1.0) / (q - 1.0)).real();
+      }
+    };
+
+    template <class Map>
+    void compress(const Spectrum& source, const Map& map, Index budget, const VectorXcd& z,
                   const VectorXd& weight, const VectorXd& target, Spectrum& best, double& best_error) {
+      using Scalar = typename Map::Scalar;
+      using Matrix = Eigen::Matrix<Scalar, Eigen::Dynamic, Eigen::Dynamic>;
+      using Vector = Eigen::Matrix<Scalar, Eigen::Dynamic, 1>;
+      using EigenSolver = std::conditional_t<std::is_same_v<Scalar, double>, Eigen::EigenSolver<Matrix>,
+                                             Eigen::ComplexEigenSolver<Matrix>>;
       const Index max_rank = std::min(budget, source.energy.size());
       const Index moments_count = std::max<Index>(64, 3 * max_rank + 1);
       const Index order = 2 * (moments_count - 1) / 5;  // MiniPole's Lfactor = 0.4
-      const std::complex<double> a(0, scale);
-      VectorXcd moments = VectorXcd::Zero(moments_count);
+      Vector moments = Vector::Zero(moments_count);
       for (Index i = 0; i < source.energy.size(); ++i) {
-        const std::complex<double> pole(source.energy(i), -shift);
-        const auto root = (pole + a) / (pole - a);
-        auto amplitude = source.residue(i) * (root - 1.0) * (root - 1.0) / (-2.0 * a);
+        const auto [root, inverse_derivative] = map.mapped_pole(source.energy(i));
+        // A residue in the mapped variable is R / z'(root).
+        Scalar amplitude = source.residue(i) * inverse_derivative;
         for (Index k = 0; k < moments_count; ++k) {
           moments(k) += amplitude;
           amplitude *= root;
         }
       }
-      MatrixXcd hankel(moments_count - order, order + 1);
+      Matrix hankel(moments_count - order, order + 1);
       for (Index i = 0; i < hankel.rows(); ++i) hankel.row(i) = moments.segment(i, order + 1).transpose();
-      Eigen::JacobiSVD<MatrixXcd> svd(hankel, Eigen::ComputeThinV);
+      Eigen::JacobiSVD<Matrix> svd(hankel, Eigen::ComputeThinV);
       if (svd.info() != Eigen::Success) return;
       for (Index rank = 1; rank <= max_rank && svd.singularValues()(rank - 1) > 1e-13 * svd.singularValues()(0); ++rank) {
-        const MatrixXcd space = svd.matrixV().leftCols(rank).conjugate();
-        const MatrixXcd rotation = space.topRows(order).colPivHouseholderQr().solve(space.bottomRows(order));
-        Eigen::ComplexEigenSolver<MatrixXcd> eigen(rotation, false);
+        const Matrix space = svd.matrixV().leftCols(rank).conjugate();
+        const Matrix rotation = space.topRows(order).colPivHouseholderQr().solve(space.bottomRows(order));
+        EigenSolver eigen(rotation, false);
         if (eigen.info() != Eigen::Success) continue;
         std::vector<double> candidates;
         for (const auto root : eigen.eigenvalues()) {
-          if (std::abs(root) < 1) {
-            const double energy = (a * (root + 1.0) / (root - 1.0)).real();
-            if (std::isfinite(energy)) candidates.push_back(energy);
-          }
+          const double energy = map.energy(root);
+          if (std::isfinite(energy)) candidates.push_back(energy);
         }
         std::sort(candidates.begin(), candidates.end());
         candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
@@ -154,28 +201,37 @@ namespace green::impurity {
         const VectorXd residue = nonnegative_fit(kernel, target);
         const double error = (kernel * residue - target).norm();
         if (error < best_error) {
-          best = {energy, residue};
+          const auto [scale, shift] = map.parameters();
+          best = {energy, residue, scale, shift};
           best_error = error;
         }
       }
     }
 
-    Spectrum fit_channel(const VectorXcd& z, const VectorXcd& y, const VectorXd& weight, Index budget) {
+    Spectrum fit_channel(const VectorXcd& z, const VectorXcd& y, const VectorXd& weight, Index budget, esprit_map mapping,
+                         const esprit_map_parameters& parameters) {
       const VectorXd target = stacked(weight.array() * y.array());
       if (target.isZero(0.0)) return {};
       Spectrum best;
       double error = target.norm();
+      const double omega_min = z.imag().cwiseAbs().minCoeff();
+      const double omega_0 = parameters.omega_0 > 0 ? parameters.omega_0 : omega_min;
       const VectorXd initial = loewner_poles(z, y, budget);
       if (initial.size()) {
-        const double scale = std::max(z.imag().cwiseAbs().minCoeff(), initial.cwiseAbs().mean());
-        compress({initial, nonnegative_fit(bath_kernel(z, weight, initial), target)}, scale, 0.1 * scale,
-                 budget, z, weight, target, best, error);
+        const Spectrum source{initial, nonnegative_fit(bath_kernel(z, weight, initial), target)};
+        if (mapping == esprit_map::SHIFTED_MOBIUS) {
+          const double scale = parameters.omega_p > 0 ? parameters.omega_p : std::max(omega_min, initial.cwiseAbs().mean());
+          const double shift = parameters.eta > 0 ? parameters.eta : 0.1 * scale;
+          compress(source, ShiftedMobiusMap{scale, shift}, budget, z, weight, target, best, error);
+        } else {
+          compress(source, JoukowskyMap{omega_0}, budget, z, weight, target, best, error);
+        }
       }
       if (error > 1e-8 * target.norm()) {
         // Resolve low-energy poles on a logarithmic grid and wider features on
         // a linear grid before compressing the positive spectrum with ESPRIT.
         const double width = std::max(35.0, initial.size() ? 2 * initial.cwiseAbs().maxCoeff() : 0.0);
-        const double low = std::min(1e-5, 0.01 * z.imag().cwiseAbs().minCoeff());
+        const double low = std::min(1e-5, 0.01 * omega_min);
         VectorXd grid(2301);
         grid.head(701) = VectorXd::LinSpaced(701, -width, width);
         grid.segment(701, 800) = VectorXd::LinSpaced(800, std::log(low), std::log(width)).array().exp();
@@ -190,10 +246,30 @@ namespace green::impurity {
         }
         source.energy.conservativeResize(active);
         source.residue.conservativeResize(active);
-        if (active) {
-          for (double scale : {0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0}) {
-            for (double ratio : {0.05, 0.2, 0.5, 1.0}) {
-              compress(source, scale, ratio * scale, budget, z, weight, target, best, error);
+        if (active && mapping == esprit_map::SHIFTED_MOBIUS) {
+          const std::vector<double> scales = parameters.omega_p > 0
+              ? std::vector<double>{parameters.omega_p} : std::vector<double>{0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0};
+          for (double scale : scales) {
+            if (parameters.eta > 0) {
+              compress(source, ShiftedMobiusMap{scale, parameters.eta}, budget, z, weight, target, best, error);
+            } else {
+              for (double ratio : {0.05, 0.2, 0.5, 1.0}) {
+                compress(source, ShiftedMobiusMap{scale, ratio * scale}, budget, z, weight, target, best, error);
+              }
+            }
+          }
+        } else if (active) {
+          compress(source, JoukowskyMap{omega_0}, budget, z, weight, target, best, error);
+          // The first contour favors resolution near zero. Also try endpoints
+          // farther up the Matsubara grid to resolve more distant real poles.
+          // Every candidate is scored against the same full Matsubara grid.
+          if (parameters.omega_0 < 0) {
+            std::vector<double> endpoints;
+            for (const auto frequency : z) {
+              if (frequency.imag() > omega_min) endpoints.push_back(frequency.imag());
+            }
+            for (size_t index : {0, 1, 2, 4, 7, 12, 20}) {
+              if (index < endpoints.size()) compress(source, JoukowskyMap{endpoints[index]}, budget, z, weight, target, best, error);
             }
           }
         }
@@ -204,27 +280,40 @@ namespace green::impurity {
   }  // namespace esprit
 
   std::pair<ztensor<4>, dtensor<2>> fit_bath_esprit(const ztensor<1>& freqs, const ztensor<4>& hyb_fun,
-                                                    const itensor<1>& bath_structure, double freq_cutoff) {
+                                                    const itensor<1>& bath_structure, esprit_map mapping,
+                                                    const esprit_map_parameters& parameters) {
     using namespace esprit;
+    if (mapping != esprit_map::JOUKOWSKY && mapping != esprit_map::SHIFTED_MOBIUS) {
+      throw std::invalid_argument("ESPRIT: unknown conformal map");
+    }
+    for (double value : {parameters.omega_p, parameters.eta, parameters.omega_0}) {
+      if (value != -1.0 && (!std::isfinite(value) || value <= 0)) {
+        throw std::invalid_argument("ESPRIT: map parameters must be positive and finite, or -1 for automatic");
+      }
+    }
+    if (mapping == esprit_map::JOUKOWSKY && (parameters.omega_p > 0 || parameters.eta > 0)) {
+      throw std::invalid_argument("ESPRIT: omega_p and eta are only used with SHIFTED_MOBIUS");
+    }
+    if (mapping == esprit_map::SHIFTED_MOBIUS && parameters.omega_0 > 0) {
+      throw std::invalid_argument("ESPRIT: omega_0 is only used with JOUKOWSKY");
+    }
+    std::cout << "ESPRIT conformal map: " << (mapping == esprit_map::JOUKOWSKY ? "JOUKOWSKY" : "SHIFTED_MOBIUS") << '\n';
     const auto [nw, ns, rows, nio] = hyb_fun.shape();
-    if (freqs.size() != nw || rows != nio || bath_structure.size() != nio || !std::isfinite(freq_cutoff) ||
+    if (freqs.size() != nw || rows != nio || bath_structure.size() != nio ||
         std::any_of(bath_structure.begin(), bath_structure.end(), [](int sites) { return sites < 0; })) {
-      throw std::invalid_argument("ESPRIT: invalid frequency cutoff or bath dimensions");
+      throw std::invalid_argument("ESPRIT: incompatible frequency or bath dimensions");
     }
 
-    std::vector<size_t> selected;
+    if (nw < 2) throw std::invalid_argument("ESPRIT: at least two Matsubara samples are required");
+    VectorXcd z(nw);
     for (size_t i = 0; i < nw; ++i) {
       const auto freq = freqs(i);
       if (freq.real() != 0 || !std::isfinite(freq.imag()) || freq.imag() == 0 ||
           (i && freq.imag() <= freqs(i - 1).imag())) {
         throw std::invalid_argument("ESPRIT: expected finite, strictly increasing fermionic Matsubara frequencies");
       }
-      if (freq_cutoff <= 0 || std::abs(freq.imag()) <= freq_cutoff) selected.push_back(i);
+      z(i) = freq;
     }
-    if (selected.size() < 2) throw std::invalid_argument("ESPRIT: frequency window requires at least two samples");
-
-    VectorXcd z(selected.size());
-    for (Index i = 0; i < z.size(); ++i) z(i) = freqs(selected[i]);
     VectorXd weight(z.size());
     for (Index i = 0; i < z.size(); ++i) {
       weight(i) = std::sqrt((z(std::min(i + 1, z.size() - 1)).imag() - z(std::max<Index>(i - 1, 0)).imag()) / 2);
@@ -236,12 +325,12 @@ namespace green::impurity {
       for (size_t orbital = 0; orbital < nio; ++orbital) {
         const Index budget = bath_structure(orbital);
         VectorXcd y(z.size());
-        for (Index i = 0; i < z.size(); ++i) y(i) = hyb_fun(selected[i], spin, orbital, orbital);
+        for (Index i = 0; i < z.size(); ++i) y(i) = hyb_fun(i, spin, orbital, orbital);
         const std::string channel = "ESPRIT spin " + std::to_string(spin) + ", orbital " + std::to_string(orbital);
         Spectrum fit;
         try {
           if (!y.allFinite()) throw std::invalid_argument("nonfinite hybridization");
-          if (budget) fit = fit_channel(z, y, weight, budget);
+          if (budget) fit = fit_channel(z, y, weight, budget, mapping, parameters);
         } catch (const std::exception& error) {
           throw std::runtime_error(channel + ": " + error.what());
         }
@@ -255,7 +344,12 @@ namespace green::impurity {
         }
         std::cout << channel << ": " << active << "/" << budget
                   << " active poles, weighted RMS " << (weight.array() * residual.cwiseAbs().array()).matrix().norm() / weight.norm()
-                  << ", max error " << residual.cwiseAbs().maxCoeff() << '\n';
+                  << ", max error " << residual.cwiseAbs().maxCoeff();
+        if (active && mapping == esprit_map::JOUKOWSKY) std::cout << ", omega_0 = " << fit.map_scale;
+        if (active && mapping == esprit_map::SHIFTED_MOBIUS) {
+          std::cout << ", omega_p = " << fit.map_scale << ", eta = " << fit.map_shift;
+        }
+        std::cout << '\n';
         offset += 2 * budget;
       }
     }
