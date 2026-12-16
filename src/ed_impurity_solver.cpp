@@ -1,23 +1,36 @@
 #include <green/impurity/bath_fitting.h>
 #include <green/impurity/ed_impurity_solver.h>
 
+#include <green/grids/common_defs.h>
+
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
+#include <limits>
 #include <numeric>
+#include <sstream>
 
 namespace green::impurity {
 
   std::string build_ed_command(const std::string& exec, const std::string& user_params, const std::string& input_file,
                                const std::string& output_file, int nsites, int norbitals, double beta,
                                const std::string& grid_file) {
+    // Pass beta at full double precision: std::to_string rounds to 6 decimals,
+    // which would put ed_solver's Matsubara frequencies off the embedding grid.
+    std::ostringstream beta_str;
+    beta_str << std::setprecision(std::numeric_limits<double>::max_digits10) << beta;
     std::string cmd = exec + " " + user_params + " --NSITES=" + std::to_string(nsites) + " --NSPINS=2" +
                       " --INPUT_FILE=" + input_file + " --OUTPUT_FILE=" + output_file + " --solver.SECTOR=false" +
-                      " --siam.NORBITALS=" + std::to_string(norbitals) + " --lanc.BETA=" + std::to_string(beta);
+                      " --siam.NORBITALS=" + std::to_string(norbitals) + " --lanc.BETA=" + beta_str.str();
     if (!grid_file.empty()) {
       cmd += " --FREQ_FILE=" + grid_file + " --FREQ_PATH=/fermi/ngrid";
     }
     return cmd;
+  }
+
+  std::string resolve_ed_grid_file(const std::string& grid_file) {
+    return grid_file.empty() ? std::string() : grids::grid_path(grid_file);
   }
 
   ed_impurity_solver::ed_impurity_solver(const std::string& input_file, const std::string& bath_file,

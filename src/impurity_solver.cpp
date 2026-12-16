@@ -21,7 +21,7 @@ namespace green::impurity {
     ar.close();
     switch (parse_impurity_solver_type(p["impurity_solver"].as<std::string>())) {
       case impurity_solver_type::ED: {
-        std::string           grid_file = p.is_set("grid_file") ? p["grid_file"].as<std::string>() : std::string();
+        std::string           grid_file = p.is_set("grid_file") ? resolve_ed_grid_file(p["grid_file"]) : std::string();
         std::shared_ptr<void> ed_solver(new ed_impurity_solver(p["seet_input"], p["bath_file"], p["impurity_solver_exec"],
                                                                p["impurity_solver_params"], p["seet_root_dir"], grid_file,
                                                                bf_method, bf_freq_cutoff, bf_map, bf_map_parameters));

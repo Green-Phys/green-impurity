@@ -12,6 +12,11 @@ namespace green::impurity {
                                const std::string& output_file, int nsites, int norbitals, double beta,
                                const std::string& grid_file);
 
+  /// Resolve a --grid_file value the way green-grids does (working directory,
+  /// then the grids source and install data directories) so that ed_solver,
+  /// which opens FREQ_FILE as given, receives a usable path. Empty stays empty.
+  std::string resolve_ed_grid_file(const std::string& grid_file);
+
   class ed_impurity_solver {
   public:
     ed_impurity_solver(const std::string& input_file, const std::string& bath_file, const std::string& impurity_solver_exec,
