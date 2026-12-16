@@ -32,7 +32,12 @@ add_dependencies(impurity_test ed_test)
 target_link_libraries(bath_fitting_test PRIVATE Catch2::Catch2WithMain GREEN::IMPURITY)
 target_link_libraries(impurity_test PRIVATE Catch2::Catch2 GREEN::IMPURITY)
 
+add_executable(ed_command_test ed_command_test.cpp)
+target_link_libraries(ed_command_test PRIVATE Catch2::Catch2WithMain GREEN::IMPURITY)
+target_compile_definitions(ed_command_test PRIVATE GRID_PATH="${grids_SOURCE_DIR}/data")
+
 include(CTest)
 include(Catch)
 catch_discover_tests(impurity_test)
 catch_discover_tests(bath_fitting_test)
+catch_discover_tests(ed_command_test)

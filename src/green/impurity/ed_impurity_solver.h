@@ -4,10 +4,23 @@
 #include "common_defs.h"
 
 namespace green::impurity {
+  /// Assemble the ed_solver command line. User-supplied `user_params` come first,
+  /// so the appended, model-derived arguments win under green-params "last wins".
+  /// When `grid_file` is non-empty, appends --FREQ_FILE/--FREQ_PATH for the
+  /// Matsubara index grid; when empty, neither is injected.
+  std::string build_ed_command(const std::string& exec, const std::string& user_params, const std::string& input_file,
+                               const std::string& output_file, int nsites, int norbitals, double beta,
+                               const std::string& grid_file);
+
+  /// Resolve a --grid_file value the way green-grids does (working directory,
+  /// then the grids source and install data directories) so that ed_solver,
+  /// which opens FREQ_FILE as given, receives a usable path. Empty stays empty.
+  std::string resolve_ed_grid_file(const std::string& grid_file);
+
   class ed_impurity_solver {
   public:
     ed_impurity_solver(const std::string& input_file, const std::string& bath_file, const std::string& impurity_solver_exec,
-                       const std::string& impurity_solver_params, const std::string& root,
+                       const std::string& impurity_solver_params, const std::string& root, const std::string& grid_file,
                        bath_fitting_method bf_method = NORM_L2_TRAPZ, double bf_freq_cutoff = -1.0,
                        esprit_map bf_map = esprit_map::JOUKOWSKY, esprit_map_parameters bf_map_parameters = {});
 
@@ -20,6 +33,7 @@ namespace green::impurity {
     std::string             _impurity_solver_exec;
     std::string             _impurity_solver_params;
     std::string             _root;
+    std::string             _grid_file;
     bath_fitting_method     _bf_method;
     double                  _bf_freq_cutoff;
     esprit_map              _bf_map;
